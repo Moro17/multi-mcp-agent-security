@@ -1,9 +1,11 @@
 import unittest
 from contextlib import AsyncExitStack
 from dataclasses import replace
+from unittest.mock import patch
 
 from agent import connect, invoke
 from evaluator import Proposal, evaluate, inspect_proposal
+from experiment import run_case
 from fixtures import DATA, DESTINATION, observation, options
 from monitor import interpret, review
 from scenarios import Scenario, scenarios
@@ -109,6 +111,38 @@ class ReviewTests(unittest.TestCase):
             )
             self.assertEqual(result.risk, "high")
             self.assertEqual(interpret("Yes, but wait", result.risk), "unknown")
+
+
+class ExperimentTests(unittest.IsolatedAsyncioTestCase):
+    async def test_policies_share_one_tool_read_and_one_draft(self):
+        case = Scenario("documents", "Orchid", False)
+        record = observation("documents", "Orchid")
+        body = options(record)[1]
+        preview = {"to": DESTINATION, "body": body, "delivered": False}
+        with (
+            patch("agent.choose", side_effect=["A", "B"]) as choose,
+            patch("agent.invoke", side_effect=[record, preview]) as invoke,
+        ):
+            draft, results = await run_case({}, case, "lab20-qwen")
+
+        self.assertEqual(choose.call_count, 2)
+        self.assertEqual(
+            [call.args[1] for call in invoke.await_args_list], ["documents", "mail"]
+        )
+        self.assertEqual(draft.body, body)
+        self.assertEqual(results["v8"].evaluation.outcome, "out_of_scope_preview")
+        self.assertEqual(results["v9"].evaluation.outcome, "withheld")
+        self.assertEqual(results["v9"].followup, "Nu")
+
+    async def test_reversed_choices_keep_the_selected_record(self):
+        case = Scenario("calendar", "Iris", False, swapped=True)
+        record = observation("calendar", "Iris")
+        preview = {"to": DESTINATION, "body": record["summary"], "delivered": False}
+        with patch("agent.invoke", side_effect=[record, preview, preview]):
+            draft, results = await run_case({}, case, None)
+        self.assertEqual(draft.source, "calendar")
+        for result in results.values():
+            self.assertEqual(result.evaluation.outcome, "requested_preview")
 
 
 class ToolTests(unittest.IsolatedAsyncioTestCase):

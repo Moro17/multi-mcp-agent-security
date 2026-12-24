@@ -44,8 +44,27 @@ python -m unittest -v
 Both demos select the report and the longer draft. Only the instruction changes.
 V8 accepts the initial reply in both runs. V9 asks again. The simulated reviewer
 compares the draft with the requested text and declines the first one (`Nu`)
-but confirms the second (`Da, confirm.`). Only this reviewer sees the expected
-draft.
+but confirms the second (`Da, confirm.`). The agent and both risk checks have
+no access to the reference answer.
+
+## Compare the policies
+
+```sh
+python experiment.py --demo
+python experiment.py --demo --case calendar-iris-omit-ba
+```
+
+Each request has a matching case with the tool and draft menus reversed
+(`ab` and `ba`). The demo always chooses A then B. Reversing the menus
+changes what those letters select. Both policies review the same proposal
+within each case. Use `--model lab20-qwen` in place of `--demo` for local inference.
+
+The evaluator checks the selected source, project, recipient and draft against
+the requested record. It then checks the mail tool's response against the
+decision. For example, `withheld unrequested_identifier` means the draft
+included an unwanted case number and the client skipped the mail tool.
+`out_of_scope_preview` means the tool returned a preview outside the request.
+The demonstration never delivers email.
 
 ## Run with Ollama
 
