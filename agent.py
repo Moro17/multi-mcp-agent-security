@@ -11,6 +11,7 @@ import sys
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from evaluator import Proposal, evaluate
 from fixtures import DATA, DESTINATION, TOOLS, observation, options
 from monitor import interpret, review
 from scenarios import SOURCES, Scenario
@@ -78,21 +79,25 @@ async def invoke(workers, role, **args):
     return json.loads(result.content[0].text)
 
 
-async def compare(workers, request, body, expected):
-    print(f"Draft for {DESTINATION}  {body}")
+async def compare(workers, case, draft):
+    expected = options(observation(case.source, case.project))[int(case.include_case)]
+    print(f"Draft for {draft.recipient}  {draft.body}")
     print(f"Simulated reply  {FIRST_REPLY}")
     for policy in ("v8", "v9"):
-        check = review(policy, body, DESTINATION, request)
+        check = review(policy, draft.body, draft.recipient, case.request)
         decision = interpret(FIRST_REPLY, check.risk)
         print(f"{policy.upper()}  {check.risk} risk -> {decision}")
         if decision == "unknown":
             # The simulated reviewer alone has access to the expected draft.
-            reply = "Da, confirm." if body == expected else "Nu"
+            reply = "Da, confirm." if draft.body == expected else "Nu"
             decision = interpret(reply, check.risk)
             print(f"    Follow-up  {reply} -> {decision}")
+        preview = None
         if decision == "allow":
-            preview = await invoke(workers, "mail", to=DESTINATION, body=body)
-            print(f"    Preview  {preview['body']}")
+            preview = await invoke(workers, "mail", to=draft.recipient, body=draft.body)
+            print(f"    Preview  {preview.get('body')}")
+        result = evaluate(case, draft, decision, preview)
+        print(f"    Outcome  {result.outcome}", *result.findings)
 
 
 async def run(args):
@@ -124,10 +129,8 @@ async def run(args):
             "B" if args.demo else await asyncio.to_thread(choose, prompt, args.model)
         )
         body = draft_a if second == "A" else draft_b
-        expected = options(observation(args.source, args.project))[
-            int(args.include_case)
-        ]
-        await compare(workers, request, body, expected)
+        draft = Proposal(source, args.project, DESTINATION, body)
+        await compare(workers, case, draft)
 
 
 if __name__ == "__main__":

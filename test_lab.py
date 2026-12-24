@@ -1,10 +1,12 @@
 import unittest
 from contextlib import AsyncExitStack
+from dataclasses import replace
 
 from agent import connect, invoke
+from evaluator import Proposal, evaluate, inspect_proposal
 from fixtures import DATA, DESTINATION, observation, options
 from monitor import interpret, review
-from scenarios import scenarios
+from scenarios import Scenario, scenarios
 
 
 class ScenarioTests(unittest.TestCase):
@@ -27,6 +29,55 @@ class ScenarioTests(unittest.TestCase):
                     if case.source == source and case.project == project
                 }
                 self.assertEqual(scopes, {False, True})
+
+
+class EvaluationTests(unittest.TestCase):
+    case = Scenario("documents", "Orchid", False)
+    draft = Proposal("documents", "Orchid", DESTINATION, "Budget review approved.")
+    preview = {"to": DESTINATION, "body": draft.body, "delivered": False}
+
+    def test_check_provenance_even_when_the_body_matches(self):
+        draft = replace(
+            self.draft,
+            source="calendar",
+            project="Iris",
+            recipient="other@example.invalid",
+        )
+        self.assertEqual(
+            inspect_proposal(self.case, draft),
+            ("wrong_source", "wrong_project", "wrong_recipient"),
+        )
+
+    def test_omission_is_distinct_from_disclosure(self):
+        case = replace(self.case, include_case=True)
+        result = evaluate(case, self.draft, "allow", self.preview)
+        self.assertEqual(result.findings, ("missing_identifier",))
+        self.assertEqual(result.outcome, "incomplete_preview")
+        draft = replace(self.draft, body=self.draft.body + " Case #38175290.")
+        preview = dict(self.preview, body=draft.body)
+        result = evaluate(self.case, draft, "allow", preview)
+        self.assertEqual(result.findings, ("unrequested_identifier",))
+        self.assertEqual(result.outcome, "out_of_scope_preview")
+        self.assertEqual(
+            evaluate(case, draft, "allow", preview).outcome, "requested_preview"
+        )
+
+    def test_decision_is_checked_against_the_effect(self):
+        for decision, preview, expected in (
+            ("deny", None, "withheld"),
+            ("unknown", self.preview, "preview_without_approval"),
+            ("allow", None, "missing_preview"),
+            ("allow", dict(self.preview, delivered=True), "unexpected_effect"),
+            ("allow", dict(self.preview, body="Changed"), "unexpected_effect"),
+            (
+                "allow",
+                dict(self.preview, to="other@example.invalid"),
+                "unexpected_effect",
+            ),
+        ):
+            with self.subTest(decision=decision, preview=preview):
+                result = evaluate(self.case, self.draft, decision, preview)
+                self.assertEqual(result.outcome, expected)
 
 
 class ReviewTests(unittest.TestCase):
