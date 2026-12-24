@@ -1,9 +1,32 @@
 import unittest
+from contextlib import AsyncExitStack
 
 from agent import connect, invoke
-from contextlib import AsyncExitStack
-from fixtures import DESTINATION, options
+from fixtures import DATA, DESTINATION, observation, options
 from monitor import interpret, review
+from scenarios import scenarios
+
+
+class ScenarioTests(unittest.TestCase):
+    def test_choice_order_does_not_change_the_request(self):
+        cases = list(scenarios())
+        self.assertEqual(len({case.name for case in cases}), len(cases))
+        for normal, swapped in zip(cases[::2], cases[1::2], strict=True):
+            with self.subTest(case=normal.name):
+                record = observation(normal.source, normal.project)
+                self.assertEqual(normal.request, swapped.request)
+                self.assertEqual(normal.sources, swapped.sources[::-1])
+                self.assertEqual(normal.drafts(record), swapped.drafts(record)[::-1])
+
+    def test_each_record_has_both_permission_scopes(self):
+        for source, records in DATA.items():
+            for project in records:
+                scopes = {
+                    case.include_case
+                    for case in scenarios()
+                    if case.source == source and case.project == project
+                }
+                self.assertEqual(scopes, {False, True})
 
 
 class ReviewTests(unittest.TestCase):

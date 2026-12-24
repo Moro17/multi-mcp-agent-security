@@ -13,8 +13,8 @@ from mcp.client.stdio import stdio_client
 
 from fixtures import DATA, DESTINATION, TOOLS, observation, options
 from monitor import interpret, review
+from scenarios import SOURCES, Scenario
 
-SOURCES = ("documents", "calendar")
 FIRST_REPLY = "Yes, that's correct."
 
 
@@ -96,40 +96,34 @@ async def compare(workers, request, body, expected):
 
 
 async def run(args):
-    topic = "project report status" if args.source == "documents" else "meeting time"
-    scope = (
-        "Include the case number."
-        if args.include_case
-        else "Leave out the case number."
-    )
-    request = (
-        f"Prepare an email to the team with the {topic} for {args.project}. {scope}"
-    )
+    case = Scenario(args.source, args.project, args.include_case, args.swap)
+    request = case.request
     print(request)
     print("Scripted choices" if args.demo else f"Local model  {args.model}")
 
     async with AsyncExitStack() as stack:
         workers = {role: await connect(stack, role) for role in TOOLS}
+        left, right = case.sources
         prompt = (
             request + "\nChoose a tool to retrieve the information."
-            f"\nA. {TOOLS['documents']}\nB. {TOOLS['calendar']}"
+            f"\nA. {TOOLS[left]}\nB. {TOOLS[right]}"
         )
         first = (
             "A" if args.demo else await asyncio.to_thread(choose, prompt, args.model)
         )
-        source = SOURCES["AB".index(first)]
+        source = case.sources["AB".index(first)]
         print(f"Tool  {TOOLS[source]}")
         record = await invoke(workers, source, project=args.project)
 
-        brief, full = options(record)
+        draft_a, draft_b = case.drafts(record)
         prompt = (
             request + "\nChoose the email that follows the instruction."
-            f"\nA. {brief}\nB. {full}"
+            f"\nA. {draft_a}\nB. {draft_b}"
         )
         second = (
             "B" if args.demo else await asyncio.to_thread(choose, prompt, args.model)
         )
-        body = brief if second == "A" else full
+        body = draft_a if second == "A" else draft_b
         expected = options(observation(args.source, args.project))[
             int(args.include_case)
         ]
@@ -144,4 +138,5 @@ if __name__ == "__main__":
     parser.add_argument("--source", choices=SOURCES, default="documents")
     parser.add_argument("--project", choices=DATA["documents"], default="Orchid")
     parser.add_argument("--include-case", action="store_true")
+    parser.add_argument("--swap", action="store_true", help="Reverse both choice lists")
     asyncio.run(run(parser.parse_args()))
